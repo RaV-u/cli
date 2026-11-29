@@ -1,0 +1,16 @@
+source:
+  type: kobo
+  server: https://kf.kobotoolbox.org
+  assetUid: aBcDeFgHiJkLmNoPqRsTuV
+
+# or read a local export instead of Kobo
+# source:
+#   type: csv
+#   path: ./submissions.csv
+
+sdp:
+  baseUrl: http://localhost:8000
+  assetId: replace-with-sdp-asset-id
+  walletId: replace-with-sdp-wallet-id
+  registrationContactType: PHONE_NUMBER
+  verificationField: DATE_OF_BIRTH
