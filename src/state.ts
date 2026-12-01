@@ -1,0 +1,193 @@
+import { DatabaseSync } from 'node:sqlite';
+
+export class StateError extends Error {
+  override name = 'StateError';
+}
+
+export interface StagedTransfer {
+  submissionId: string;
+  amount: string;
+}
+
+export interface StoredRejection {
+  submissionId: string;
+  code: string;
+  detail?: string;
+}
+
+export interface BatchRecord {
+  id: number;
+  name: string;
+  createdAt: string;
+  contentHash: string;
+  disbursementId: string | null;
+  pushedAt: string | null;
+}
+
+export interface TransferRecord extends StagedTransfer {
+  batchId: number;
+  paymentStatus: string | null;
+}
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    disbursement_id TEXT,
+    pushed_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS transfers (
+    submission_id TEXT PRIMARY KEY,
+    batch_id INTEGER NOT NULL REFERENCES batches(id),
+    amount TEXT NOT NULL,
+    payment_status TEXT
+  );
+  CREATE TABLE IF NOT EXISTS rejections (
+    batch_id INTEGER NOT NULL REFERENCES batches(id),
+    submission_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    detail TEXT
+  );
+`;
+
+type Row = Record<string, unknown>;
+
+// the ledger that keeps a re-run from staging the same person twice. a
+// submission that has been staged is locked to its batch, and a batch can only
+// be pushed once
+export class State {
+  private constructor(private readonly db: DatabaseSync) {}
+
+  static open(path: string): State {
+    const db = new DatabaseSync(path);
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec(SCHEMA);
+    return new State(db);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  stagedIds(): Set<string> {
+    const rows = this.db.prepare('SELECT submission_id FROM transfers').all() as Row[];
+    return new Set(rows.map((r) => r['submission_id'] as string));
+  }
+
+  saveBatch(
+    batch: { name: string; createdAt: Date; transfers: StagedTransfer[]; rejections: StoredRejection[] },
+    contentHash: string,
+  ): number {
+    const db = this.db;
+    db.exec('BEGIN');
+    try {
+      const inserted = db
+        .prepare('INSERT INTO batches (name, created_at, content_hash) VALUES (?, ?, ?)')
+        .run(batch.name, batch.createdAt.toISOString(), contentHash);
+      const batchId = Number(inserted.lastInsertRowid);
+
+      const addTransfer = db.prepare(
+        'INSERT INTO transfers (submission_id, batch_id, amount) VALUES (?, ?, ?)',
+      );
+      for (const t of batch.transfers) addTransfer.run(t.submissionId, batchId, t.amount);
+
+      const addRejection = db.prepare(
+        'INSERT INTO rejections (batch_id, submission_id, code, detail) VALUES (?, ?, ?, ?)',
+      );
+      for (const r of batch.rejections) {
+        addRejection.run(batchId, r.submissionId, r.code, r.detail ?? null);
+      }
+
+      db.exec('COMMIT');
+      return batchId;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      const message = (err as Error).message;
+      if (message.includes('batches.name')) {
+        throw new StateError(`a batch named "${batch.name}" already exists`);
+      }
+      if (message.includes('transfers.submission_id')) {
+        throw new StateError('a submission in this batch was already staged in an earlier one');
+      }
+      throw err;
+    }
+  }
+
+  getBatch(name: string): BatchRecord | undefined {
+    const row = this.db.prepare('SELECT * FROM batches WHERE name = ?').get(name) as Row | undefined;
+    return row && toBatch(row);
+  }
+
+  listBatches(): BatchRecord[] {
+    const rows = this.db.prepare('SELECT * FROM batches ORDER BY id').all() as Row[];
+    return rows.map(toBatch);
+  }
+
+  // refuses a second push of the same batch
+  markPushed(name: string, disbursementId: string, at: Date = new Date()): void {
+    const result = this.db
+      .prepare(
+        'UPDATE batches SET disbursement_id = ?, pushed_at = ? WHERE name = ? AND disbursement_id IS NULL',
+      )
+      .run(disbursementId, at.toISOString(), name);
+    if (Number(result.changes) === 0) {
+      throw new StateError(
+        this.getBatch(name) ? `batch "${name}" was already pushed` : `no batch named "${name}"`,
+      );
+    }
+  }
+
+  transfersOf(batchName: string): TransferRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.* FROM transfers t JOIN batches b ON b.id = t.batch_id
+         WHERE b.name = ? ORDER BY t.rowid`,
+      )
+      .all(batchName) as Row[];
+    return rows.map((r) => ({
+      submissionId: r['submission_id'] as string,
+      batchId: r['batch_id'] as number,
+      amount: r['amount'] as string,
+      paymentStatus: (r['payment_status'] as string | null) ?? null,
+    }));
+  }
+
+  rejectionsOf(batchName: string): StoredRejection[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.* FROM rejections r JOIN batches b ON b.id = r.batch_id
+         WHERE b.name = ? ORDER BY r.rowid`,
+      )
+      .all(batchName) as Row[];
+    return rows.map((r) => {
+      const out: StoredRejection = {
+        submissionId: r['submission_id'] as string,
+        code: r['code'] as string,
+      };
+      if (r['detail'] !== null) out.detail = r['detail'] as string;
+      return out;
+    });
+  }
+
+  recordPaymentStatus(submissionId: string, status: string): void {
+    const result = this.db
+      .prepare('UPDATE transfers SET payment_status = ? WHERE submission_id = ?')
+      .run(status, submissionId);
+    if (Number(result.changes) === 0) {
+      throw new StateError(`submission ${submissionId} was never staged`);
+    }
+  }
+}
+
+function toBatch(row: Row): BatchRecord {
+  return {
+    id: row['id'] as number,
+    name: row['name'] as string,
+    createdAt: row['created_at'] as string,
+    contentHash: row['content_hash'] as string,
+    disbursementId: (row['disbursement_id'] as string | null) ?? null,
+    pushedAt: (row['pushed_at'] as string | null) ?? null,
+  };
+}
