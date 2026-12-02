@@ -21,5 +21,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - name: build the mock sdp for the end to end tests
+        run: |
+          git clone --depth 1 https://github.com/harambee-aid/mock-sdp "$RUNNER_TEMP/mock-sdp"
+          cd "$RUNNER_TEMP/mock-sdp"
+          pnpm install --frozen-lockfile
+          pnpm build
       - run: pnpm test
+        env:
+          MOCK_SDP_DIR: ${{ runner.temp }}/mock-sdp
       - run: pnpm build

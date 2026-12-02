@@ -44,7 +44,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:e2e": "MOCK_SDP_DIR=${MOCK_SDP_DIR:-../mock-sdp} vitest run test/e2e"
   },
   "dependencies": {
     "@harambee-aid/connectors": "^0.1.0",

@@ -8,3 +8,4 @@ coverage
 *.sqlite-journal
 harambee-out
 /harambee.yml
+.vitest
