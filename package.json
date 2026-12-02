@@ -51,6 +51,8 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@harambee-aid/connectors": "^0.1.0",
+    "@harambee-aid/core": "^0.1.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
