@@ -8,6 +8,12 @@ sdp:
   baseUrl: http://localhost:8000
   assetId: asset-1
   walletId: wallet-1
+mapping:
+  phone: phone
+amount:
+  rule:
+    type: flat
+    amount: "25"
 `;
 
 const kobo = `source:\n  type: kobo\n  server: https://kf.kobotoolbox.org\n  assetUid: abc\n${sdp}`;

@@ -1,16 +1,40 @@
+# where the registrations come from: KoboToolbox, or a CSV export
 source:
   type: kobo
   server: https://kf.kobotoolbox.org
   assetUid: aBcDeFgHiJkLmNoPqRsTuV
 
-# or read a local export instead of Kobo
 # source:
 #   type: csv
-#   path: ./submissions.csv
+#   path: ./registrations.csv
 
+# the Stellar Disbursement Platform. the address includes the tenant subdomain
 sdp:
-  baseUrl: http://localhost:8000
+  baseUrl: http://acme.stellar.local:8000
   assetId: replace-with-sdp-asset-id
   walletId: replace-with-sdp-wallet-id
   registrationContactType: PHONE_NUMBER
   verificationField: DATE_OF_BIRTH
+
+# which form field holds what. a question inside a group uses its full path,
+# and a repeat group is reached with an index, like members[0]/name
+mapping:
+  name: head_name
+  phone: contact/phone
+  verification: date_of_birth
+  householdSize: household_size
+
+# used to read phone numbers written without a country code
+defaultCountry: KE
+
+# amounts are quoted text
+amount:
+  rule:
+    type: per_household
+    base: "10"
+    perMember: "5"
+  cap: "60"
+
+# where Harambee keeps its ledger and the files it writes for you to review
+state: harambee.sqlite
+out: harambee-out

@@ -6,3 +6,5 @@ coverage
 !.env.example
 *.sqlite
 *.sqlite-journal
+harambee-out
+/harambee.yml

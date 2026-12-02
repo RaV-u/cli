@@ -13,6 +13,9 @@
       "import": "./dist/index.js"
     }
   },
+  "bin": {
+    "harambee": "./dist/cli.js"
+  },
   "files": [
     "dist"
   ],
@@ -43,17 +46,20 @@
     "test": "vitest run",
     "prepack": "npm run build"
   },
+  "dependencies": {
+    "@harambee-aid/connectors": "^0.1.0",
+    "@harambee-aid/core": "^0.1.0",
+    "commander": "^15.1.0",
+    "libphonenumber-js": "^1.13.17",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "csv-parse": "^7.0.3",
     "eslint": "^10.16.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
-  },
-  "dependencies": {
-    "@harambee-aid/connectors": "^0.1.0",
-    "@harambee-aid/core": "^0.1.0",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
   }
 }

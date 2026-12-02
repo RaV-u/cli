@@ -1,3 +1,4 @@
+import { chmodSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 export class StateError extends Error {
@@ -7,6 +8,8 @@ export class StateError extends Error {
 export interface StagedTransfer {
   submissionId: string;
   amount: string;
+  contactKey?: string;
+  idKey?: string;
 }
 
 export interface StoredRejection {
@@ -42,7 +45,9 @@ const SCHEMA = `
     submission_id TEXT PRIMARY KEY,
     batch_id INTEGER NOT NULL REFERENCES batches(id),
     amount TEXT NOT NULL,
-    payment_status TEXT
+    payment_status TEXT,
+    contact_key TEXT,
+    id_key TEXT
   );
   CREATE TABLE IF NOT EXISTS rejections (
     batch_id INTEGER NOT NULL REFERENCES batches(id),
@@ -64,6 +69,8 @@ export class State {
     const db = new DatabaseSync(path);
     db.exec('PRAGMA foreign_keys = ON');
     db.exec(SCHEMA);
+    // it holds pseudonymous contact keys, so only its owner should read it
+    if (path !== ':memory:') chmodSync(path, 0o600);
     return new State(db);
   }
 
@@ -74,6 +81,23 @@ export class State {
   stagedIds(): Set<string> {
     const rows = this.db.prepare('SELECT submission_id FROM transfers').all() as Row[];
     return new Set(rows.map((r) => r['submission_id'] as string));
+  }
+
+  // hashed contact and id keys of everyone already staged, with the batch they are in
+  stagedKeys(): Map<string, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.contact_key, t.id_key, b.name FROM transfers t
+         JOIN batches b ON b.id = t.batch_id ORDER BY t.rowid`,
+      )
+      .all() as Row[];
+    const keys = new Map<string, string>();
+    for (const r of rows) {
+      for (const key of [r['contact_key'], r['id_key']]) {
+        if (typeof key === 'string' && !keys.has(key)) keys.set(key, r['name'] as string);
+      }
+    }
+    return keys;
   }
 
   saveBatch(
@@ -89,9 +113,11 @@ export class State {
       const batchId = Number(inserted.lastInsertRowid);
 
       const addTransfer = db.prepare(
-        'INSERT INTO transfers (submission_id, batch_id, amount) VALUES (?, ?, ?)',
+        'INSERT INTO transfers (submission_id, batch_id, amount, contact_key, id_key) VALUES (?, ?, ?, ?, ?)',
       );
-      for (const t of batch.transfers) addTransfer.run(t.submissionId, batchId, t.amount);
+      for (const t of batch.transfers) {
+        addTransfer.run(t.submissionId, batchId, t.amount, t.contactKey ?? null, t.idKey ?? null);
+      }
 
       const addRejection = db.prepare(
         'INSERT INTO rejections (batch_id, submission_id, code, detail) VALUES (?, ?, ?, ?)',

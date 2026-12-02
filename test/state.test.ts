@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -113,6 +113,14 @@ describe('recordPaymentStatus', () => {
   });
 });
 
+describe('file access', () => {
+  it('keeps the state file private to its owner', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'harambee-state-')), 'state.sqlite');
+    State.open(path).close();
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+});
+
 describe('persistence', () => {
   it('keeps everything across a restart', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'harambee-state-')), 'state.sqlite');
@@ -129,5 +137,37 @@ describe('persistence', () => {
     expect(() => second.markPushed('Nov', 'd-2')).toThrow(/already pushed/);
     expect(() => second.saveBatch(batch('Dec', ['2']), 'h')).toThrow(StateError);
     second.close();
+  });
+});
+
+describe('stagedKeys', () => {
+  it('maps every stored key to the batch it was staged in', () => {
+    state.saveBatch(
+      {
+        ...batch('Nov', []),
+        transfers: [
+          { submissionId: '1', amount: '10.00', contactKey: 'c1', idKey: 'i1' },
+          { submissionId: '2', amount: '10.00', contactKey: 'c2' },
+          { submissionId: '3', amount: '10.00' },
+        ],
+      },
+      'h',
+    );
+    state.saveBatch(
+      { ...batch('Dec', []), transfers: [{ submissionId: '4', amount: '5.00', contactKey: 'c4' }] },
+      'h',
+    );
+    expect(state.stagedKeys()).toEqual(
+      new Map([
+        ['c1', 'Nov'],
+        ['i1', 'Nov'],
+        ['c2', 'Nov'],
+        ['c4', 'Dec'],
+      ]),
+    );
+  });
+
+  it('is empty before anything is staged', () => {
+    expect(state.stagedKeys().size).toBe(0);
   });
 });

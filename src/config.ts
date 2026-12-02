@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import type { AmountConfig, CountryCode, FieldMapping, ValidationRules } from '@harambee-aid/core';
+import { isSupportedCountry } from 'libphonenumber-js';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
@@ -22,6 +24,40 @@ const csvSource = z
   })
   .strict();
 
+const field = z.string().min(1).optional();
+
+const mapping = z
+  .object({
+    name: field,
+    phone: field,
+    email: field,
+    nationalId: field,
+    householdSize: field,
+    verification: field,
+  })
+  .strict();
+
+// amounts are decimal text so no number ever passes through a float
+const money = (name: string) =>
+  z.string({ error: `${name} must be quoted text, for example "25.00"` });
+
+const amount = z
+  .object({
+    rule: z.discriminatedUnion('type', [
+      z.object({ type: z.literal('flat'), amount: money('amount') }).strict(),
+      z
+        .object({
+          type: z.literal('per_household'),
+          base: money('base').optional(),
+          perMember: money('perMember'),
+        })
+        .strict(),
+    ]),
+    cap: money('cap').optional(),
+    precision: z.number().int().min(0).max(7).optional(),
+  })
+  .strict();
+
 const fileSchema = z
   .object({
     source: z.discriminatedUnion('type', [koboSource, csvSource]),
@@ -34,8 +70,40 @@ const fileSchema = z
         verificationField: z.enum(verificationFields).optional(),
       })
       .strict(),
+    mapping,
+    defaultCountry: z
+      .string()
+      .refine((c) => isSupportedCountry(c), { error: 'must be a two letter country code such as KE' })
+      .optional(),
+    amount,
+    state: z.string().min(1).default('harambee.sqlite'),
+    out: z.string().min(1).default('harambee-out'),
   })
-  .strict();
+  .strict()
+  .superRefine((cfg, ctx) => {
+    const need = (path: string[], message: string): void => {
+      ctx.addIssue({ code: 'custom', path, message });
+    };
+
+    if (cfg.sdp.registrationContactType === 'PHONE_NUMBER' && !cfg.mapping.phone) {
+      need(['mapping', 'phone'], 'is needed because the program registers by phone number');
+    }
+    if (cfg.sdp.registrationContactType === 'EMAIL' && !cfg.mapping.email) {
+      need(['mapping', 'email'], 'is needed because the program registers by email');
+    }
+
+    const verification = cfg.sdp.verificationField;
+    if (verification && !cfg.mapping.verification) {
+      const usesId = verification === 'NATIONAL_ID_NUMBER' && cfg.mapping.nationalId;
+      if (!usesId) {
+        need(['mapping', 'verification'], `is needed because sdp.verificationField is ${verification}`);
+      }
+    }
+
+    if (cfg.amount.rule.type === 'per_household' && !cfg.mapping.householdSize) {
+      need(['mapping', 'householdSize'], 'is needed because the amount rule is per_household');
+    }
+  });
 
 export type FileConfig = z.infer<typeof fileSchema>;
 
@@ -93,4 +161,45 @@ export function loadConfig(path: string, env: Env = process.env): Config {
     throw new ConfigError(`cannot read config at ${path}: ${(err as Error).message}`);
   }
   return parseConfig(text, env);
+}
+
+const MAPPING_KEYS = [
+  'name',
+  'phone',
+  'email',
+  'nationalId',
+  'householdSize',
+  'verification',
+] as const;
+
+// the core package wants options with no undefined values in them
+export function fieldMapping(config: Config): FieldMapping {
+  const out: FieldMapping = {};
+  for (const key of MAPPING_KEYS) {
+    const value = config.mapping[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+export function validationRules(config: Config, now?: Date): ValidationRules {
+  const rules: ValidationRules = { contact: config.sdp.registrationContactType };
+  if (config.defaultCountry) rules.defaultCountry = config.defaultCountry as CountryCode;
+  if (config.sdp.verificationField) rules.verification = config.sdp.verificationField;
+  if (now) rules.now = now;
+  return rules;
+}
+
+export function amountConfig(config: Config): AmountConfig {
+  const { rule, cap, precision } = config.amount;
+  const out: AmountConfig =
+    rule.type === 'flat'
+      ? { rule: { type: 'flat', amount: rule.amount } }
+      : { rule: { type: 'per_household', perMember: rule.perMember } };
+  if (rule.type === 'per_household' && rule.base !== undefined && out.rule.type === 'per_household') {
+    out.rule.base = rule.base;
+  }
+  if (cap !== undefined) out.cap = cap;
+  if (precision !== undefined) out.precision = precision;
+  return out;
 }
