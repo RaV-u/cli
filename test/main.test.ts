@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -83,6 +83,22 @@ function fakeSdp(opts: { uploadStatus?: number } = {}) {
     }
     if (method === 'GET' && url.pathname === '/disbursements/d-1') {
       return reply({ id: 'd-1', name: 'Nov', status: 'READY' });
+    }
+    if (method === 'GET' && url.pathname === '/payments') {
+      const row = (id: string, status: string, amount: string) => ({
+        id: `pay-${id}`,
+        status,
+        amount,
+        external_payment_id: id,
+        disbursement: { id: 'd-1' },
+      });
+      return reply({
+        pagination: { pages: 1, total: 2 },
+        data: [row('1', 'SUCCESS', '30.00'), row('4', 'PENDING', '25.00')],
+      });
+    }
+    if (method === 'PATCH' && url.pathname.endsWith('/data/validation_statuses/')) {
+      return reply({ detail: 'ok' });
     }
     return reply({ error: 'Not found' }, 404);
   };
@@ -245,5 +261,73 @@ describe('harambee discard', () => {
     });
     expect(await cli('discard', '--name', 'Nov')).toBe(1);
     expect(errLines[0]).toMatch(/already has disbursement d-1/);
+  });
+});
+
+describe('harambee sync', () => {
+  const stageAndPush = async () => {
+    await cli('prepare', '--name', 'Nov');
+    await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    outLines = [];
+    errLines = [];
+  };
+
+  it('reports where the payments stand', async () => {
+    await stageAndPush();
+    const code = await run(['node', 'harambee', '--config', configPath, 'sync', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    expect(code).toBe(0);
+    expect(outLines).toEqual([
+      'Synced "Nov" (disbursement d-1).',
+      'Paid 1, failed 0, pending 1, canceled 0.',
+    ]);
+  });
+
+  it('refuses to write back to kobo when the source is a csv file', async () => {
+    await stageAndPush();
+    const code = await run(
+      ['node', 'harambee', '--config', configPath, 'sync', '--name', 'Nov', '--write-back'],
+      io,
+      env,
+      { fetchImpl: fakeSdp().fetchImpl },
+    );
+    expect(code).toBe(1);
+    expect(errLines).toEqual(['error: writing back needs a kobo source']);
+  });
+
+  it('marks the submissions in kobo when asked', async () => {
+    await stageAndPush();
+    const koboConfig = join(dir, 'kobo.yml');
+    const original = readFileSync(configPath, 'utf8');
+    writeFileSync(
+      koboConfig,
+      original.replace(/^source: .*$/m, 'source: { type: kobo, server: "https://kf.kobotoolbox.org", assetUid: abc }'),
+    );
+    const sdp = fakeSdp();
+
+    const code = await run(
+      ['node', 'harambee', '--config', koboConfig, 'sync', '--name', 'Nov', '--write-back'],
+      io,
+      { ...env, KOBO_TOKEN: 'kobo-token' },
+      { fetchImpl: sdp.fetchImpl },
+    );
+
+    expect(code).toBe(0);
+    expect(outLines.at(-1)).toBe('Kobo: 1 approved, 0 on hold, 2 not approved.');
+    const patches = sdp.requests.filter((r) => r.method === 'PATCH');
+    expect(patches.map((r) => r.authorization)).toEqual(['Token kobo-token', 'Token kobo-token']);
+  });
+
+  it('asks for a pushed batch', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    const code = await run(['node', 'harambee', '--config', configPath, 'sync', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    expect(code).toBe(1);
+    expect(errLines).toEqual(['error: batch "Nov" has not been pushed yet']);
   });
 });

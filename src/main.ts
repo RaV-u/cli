@@ -1,5 +1,6 @@
 import {
   InstructionsError,
+  KoboWriteback,
   KoboWriteError,
   SdpClient,
   SdpError,
@@ -9,6 +10,7 @@ import { Command, CommanderError } from 'commander';
 import { discard } from './commands/discard.js';
 import { prepare, PrepareError } from './commands/prepare.js';
 import { push, PushError } from './commands/push.js';
+import { sync, SyncError } from './commands/sync.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createSource } from './factory.js';
 import { State, StateError } from './state.js';
@@ -35,6 +37,7 @@ const KNOWN_ERRORS = [
   KoboWriteError,
   PrepareError,
   PushError,
+  SyncError,
   StateError,
 ];
 
@@ -44,6 +47,17 @@ function sdpClient(config: Config, deps: Deps): SdpClient {
   return new SdpClient({
     baseUrl: config.sdp.baseUrl,
     apiKey: config.secrets.sdpApiKey,
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+}
+
+function koboWriteback(config: Config, deps: Deps): KoboWriteback | undefined {
+  const { source, secrets } = config;
+  if (source.type !== 'kobo' || !secrets.koboToken) return undefined;
+  return new KoboWriteback({
+    server: source.server,
+    assetUid: source.assetUid,
+    token: secrets.koboToken,
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
 }
@@ -113,6 +127,34 @@ export async function run(
         );
         io.out(`Uploaded ${r.payments} payments totalling ${r.total}. Status: ${r.status}.`);
         io.out('Nothing has been paid. Start the disbursement in the SDP when you are ready to pay.');
+      }),
+    );
+
+  program
+    .command('sync')
+    .description('pull payment results from the SDP into the ledger')
+    .requiredOption('-n, --name <name>', 'the batch to sync')
+    .option('--write-back', 'mark the submissions in KoboToolbox: paid approved, failed on hold, rejected not approved')
+    .action((opts: { name: string; writeBack?: boolean }) =>
+      withState(async (config, state) => {
+        const kobo = koboWriteback(config, deps);
+        const r = await sync(
+          {
+            state,
+            sdp: sdpClient(config, deps),
+            ...(kobo ? { kobo } : {}),
+            ...(opts.writeBack ? { writeBack: true } : {}),
+          },
+          opts.name,
+        );
+        const c = r.counts;
+        io.out(`Synced "${r.name}" (disbursement ${r.disbursementId}).`);
+        io.out(`Paid ${c.PAID}, failed ${c.FAILED}, pending ${c.PENDING}, canceled ${c.CANCELED}.`);
+        if (r.missing > 0) io.out(`${r.missing} payments are not visible in the SDP yet.`);
+        if (r.koboMarked) {
+          const k = r.koboMarked;
+          io.out(`Kobo: ${k.approved} approved, ${k.onHold} on hold, ${k.notApproved} not approved.`);
+        }
       }),
     );
 
