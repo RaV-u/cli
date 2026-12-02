@@ -154,6 +154,12 @@ describe('options for the core package', () => {
 });
 
 describe('the example config', () => {
+  it('has a demo config for the sample registrations that stays valid', () => {
+    const cfg = loadConfig('examples/harambee.demo.yml', { SDP_API_KEY: 'SDP_demo' });
+    expect(cfg.source).toEqual({ type: 'csv', path: './examples/registrations.csv' });
+    expect(cfg.sdp.baseUrl).toBe('http://localhost:8000');
+  });
+
   it('stays valid', () => {
     const cfg = loadConfig('harambee.example.yml', env);
     expect(cfg.source.type).toBe('kobo');

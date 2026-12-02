@@ -1,0 +1,7 @@
+_id,_submission_time,head_name,contact/phone,date_of_birth,household_size
+1,2026-11-02T08:30:00,Amina Okoye,0712 345 678,1990-04-12,4
+2,2026-11-02T09:10:00,Brian Njoroge,0712 345 679,1985-01-30,2
+3,2026-11-02T09:40:00,Chidi Eze,0712 345 680,1988-07-21,3
+4,2026-11-02T10:05:00,Dara Mwangi,0712 345 681,1992-11-05,6
+5,2026-11-02T10:30:00,Amina Okoye,+254712345678,1990-04-12,4
+6,2026-11-02T11:00:00,Esi Kamau,call me later,1979-03-18,5

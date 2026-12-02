@@ -1,0 +1,26 @@
+# a config for trying Harambee against the mock SDP, with the sample registrations
+source:
+  type: csv
+  path: ./examples/registrations.csv
+
+sdp:
+  baseUrl: http://localhost:8000
+  assetId: demo-asset
+  walletId: demo-wallet
+  registrationContactType: PHONE_NUMBER
+  verificationField: DATE_OF_BIRTH
+
+mapping:
+  name: head_name
+  phone: contact/phone
+  verification: date_of_birth
+  householdSize: household_size
+
+defaultCountry: KE
+
+amount:
+  rule:
+    type: per_household
+    base: "10"
+    perMember: "5"
+  cap: "30"

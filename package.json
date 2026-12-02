@@ -1,6 +1,6 @@
 {
   "name": "@harambee-aid/cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Harambee command line: pull field data, validate it and stage draft disbursements on the Stellar Disbursement Platform",
   "license": "Apache-2.0",
   "type": "module",
