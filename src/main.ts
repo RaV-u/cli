@@ -6,10 +6,13 @@ import {
   SdpError,
   SourceError,
 } from '@harambee-aid/connectors';
+import { writeFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { discard } from './commands/discard.js';
 import { prepare, PrepareError } from './commands/prepare.js';
 import { push, PushError } from './commands/push.js';
+import { report, ReportError, type ReportFormat } from './commands/report.js';
+import { sample, SampleError } from './commands/sample.js';
 import { sync, SyncError } from './commands/sync.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createSource } from './factory.js';
@@ -38,6 +41,8 @@ const KNOWN_ERRORS = [
   PrepareError,
   PushError,
   SyncError,
+  ReportError,
+  SampleError,
   StateError,
 ];
 
@@ -155,6 +160,58 @@ export async function run(
           const k = r.koboMarked;
           io.out(`Kobo: ${k.approved} approved, ${k.onHold} on hold, ${k.notApproved} not approved.`);
         }
+      }),
+    );
+
+  program
+    .command('report')
+    .description('print a reconciliation report for donors. it holds no names or contacts')
+    .requiredOption('-n, --name <name>', 'the batch to report on')
+    .option('-f, --format <format>', 'markdown or csv', 'markdown')
+    .option('-o, --output <file>', 'write the report to a file instead of printing it')
+    .action((opts: { name: string; format: string; output?: string }) =>
+      withState((config, state) => {
+        if (opts.format !== 'markdown' && opts.format !== 'csv') {
+          throw new ReportError('the format must be markdown or csv');
+        }
+        const text = report({ config, state }, opts.name, opts.format as ReportFormat);
+        if (opts.output) {
+          writeFileSync(opts.output, text);
+          io.out(`Wrote ${opts.output}`);
+        } else {
+          io.out(text.trimEnd());
+        }
+      }),
+    );
+
+  program
+    .command('sample')
+    .description('pick paid people to check on, the same way every time for the same seed')
+    .requiredOption('-n, --name <name>', 'the batch to sample')
+    .requiredOption('-s, --seed <text>', 'a seed chosen after payments finished, recorded so anyone can re-run it')
+    .option('--size <count>', 'how many people')
+    .option('--percent <percent>', 'what percent of the paid people, rounded up')
+    .action((opts: { name: string; seed: string; size?: string; percent?: string }) =>
+      withState((config, state) => {
+        const number = (text: string | undefined): number | undefined => {
+          if (text === undefined) return undefined;
+          const n = Number(text);
+          if (!Number.isFinite(n)) throw new SampleError(`"${text}" is not a number`);
+          return n;
+        };
+        const size = number(opts.size);
+        const percent = number(opts.percent);
+        const r = sample(
+          { config, state },
+          opts.name,
+          {
+            seed: opts.seed,
+            ...(size !== undefined ? { size } : {}),
+            ...(percent !== undefined ? { percent } : {}),
+          },
+        );
+        io.out(`Sampled ${r.sampled} of ${r.paid} paid people with seed "${opts.seed}".`);
+        io.out(`List: ${r.path}`);
       }),
     );
 

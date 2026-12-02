@@ -49,3 +49,7 @@ out: ${JSON.stringify(out)}
     { SDP_API_KEY: 'k' },
   );
 }
+
+// n distinct people who all pass checks, each worth 20.00 under the test config
+export const crowd = (n: number): Submission[] =>
+  Array.from({ length: n }, (_, i) => person(`p${i + 1}`, i + 1, `07${12000000 + i}`, '2'));

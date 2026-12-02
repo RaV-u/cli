@@ -331,3 +331,72 @@ describe('harambee sync', () => {
     expect(errLines).toEqual(['error: batch "Nov" has not been pushed yet']);
   });
 });
+
+describe('harambee report and sample', () => {
+  const paid = async () => {
+    await cli('prepare', '--name', 'Nov');
+    await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    await run(['node', 'harambee', '--config', configPath, 'sync', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    outLines = [];
+    errLines = [];
+  };
+
+  it('prints a report with the totals', async () => {
+    await paid();
+    expect(await cli('report', '--name', 'Nov')).toBe(0);
+    const text = outLines.join('\n');
+    expect(text).toContain('# Reconciliation: Nov');
+    expect(text).toContain('| Paid | 1 | 30.00 |');
+    expect(text).toContain('| Staged, not yet started | 0 | 0.00 |');
+    expect(text).toContain('| Pending | 1 | 25.00 |');
+  });
+
+  it('prints csv, or writes to a file', async () => {
+    await paid();
+    expect(await cli('report', '--name', 'Nov', '--format', 'csv')).toBe(0);
+    expect(outLines.join('\n')).toMatch(/^submission_id,status,amount,reason,detail\n1,paid,30.00,,\n4,pending,25.00,,\n/);
+
+    outLines = [];
+    const file = join(dir, 'nov-report.md');
+    expect(await cli('report', '--name', 'Nov', '--output', file)).toBe(0);
+    expect(outLines).toEqual([`Wrote ${file}`]);
+    expect(readFileSync(file, 'utf8')).toContain('# Reconciliation: Nov');
+  });
+
+  it('refuses an unknown format or batch', async () => {
+    await paid();
+    expect(await cli('report', '--name', 'Nov', '--format', 'xml')).toBe(1);
+    expect(errLines).toEqual(['error: the format must be markdown or csv']);
+    errLines = [];
+    expect(await cli('report', '--name', 'Nope')).toBe(1);
+    expect(errLines).toEqual(['error: no batch named "Nope"']);
+  });
+
+  it('picks paid people for monitoring', async () => {
+    await paid();
+    expect(await cli('sample', '--name', 'Nov', '--seed', 'dec-5', '--size', '1')).toBe(0);
+    expect(outLines).toEqual([
+      'Sampled 1 of 1 paid people with seed "dec-5".',
+      `List: ${join(dir, 'out', 'Nov.sample.csv')}`,
+    ]);
+    expect(readFileSync(join(dir, 'out', 'Nov.sample.csv'), 'utf8')).toBe('submission_id,amount\n1,30.00\n');
+  });
+
+  it('wants a seed, a size or percent, and sensible numbers', async () => {
+    await paid();
+    expect(await cli('sample', '--name', 'Nov', '--size', '1')).toBe(1);
+    expect(errLines.join('\n')).toMatch(/required option '-s, --seed <text>'/);
+
+    errLines = [];
+    expect(await cli('sample', '--name', 'Nov', '--seed', 'x')).toBe(1);
+    expect(errLines).toEqual(['error: give either size or percent']);
+
+    errLines = [];
+    expect(await cli('sample', '--name', 'Nov', '--seed', 'x', '--size', 'many')).toBe(1);
+    expect(errLines).toEqual(['error: "many" is not a number']);
+  });
+});
