@@ -79,25 +79,65 @@ describe('saveBatch', () => {
   });
 });
 
-describe('markPushed', () => {
-  it('records the disbursement once', () => {
+describe('creating and uploading', () => {
+  it('records the disbursement, then the upload', () => {
     state.saveBatch(batch('Nov', ['1']), 'h');
-    state.markPushed('Nov', 'd-1', new Date('2026-12-02T09:00:00Z'));
+    state.markCreated('Nov', 'd-1');
+    expect(state.getBatch('Nov')).toMatchObject({ disbursementId: 'd-1', pushedAt: null });
+
+    state.markUploaded('Nov', new Date('2026-12-02T09:00:00Z'));
     expect(state.getBatch('Nov')).toMatchObject({
       disbursementId: 'd-1',
       pushedAt: '2026-12-02T09:00:00.000Z',
     });
   });
 
-  it('refuses a second push of the same batch', () => {
+  it('refuses a second disbursement for the same batch', () => {
     state.saveBatch(batch('Nov', ['1']), 'h');
-    state.markPushed('Nov', 'd-1');
-    expect(() => state.markPushed('Nov', 'd-2')).toThrow(/already pushed/);
+    state.markCreated('Nov', 'd-1');
+    expect(() => state.markCreated('Nov', 'd-2')).toThrow(/already has a disbursement/);
     expect(state.getBatch('Nov')?.disbursementId).toBe('d-1');
   });
 
+  it('refuses a second upload mark', () => {
+    state.saveBatch(batch('Nov', ['1']), 'h');
+    state.markCreated('Nov', 'd-1');
+    state.markUploaded('Nov');
+    expect(() => state.markUploaded('Nov')).toThrow(/already pushed/);
+  });
+
+  it('refuses an upload mark before a disbursement exists', () => {
+    state.saveBatch(batch('Nov', ['1']), 'h');
+    expect(() => state.markUploaded('Nov')).toThrow(/no disbursement yet/);
+  });
+
   it('refuses a batch that does not exist', () => {
-    expect(() => state.markPushed('Nope', 'd-1')).toThrow(/no batch named "Nope"/);
+    expect(() => state.markCreated('Nope', 'd-1')).toThrow(/no batch named "Nope"/);
+    expect(() => state.markUploaded('Nope')).toThrow(/no batch named "Nope"/);
+  });
+});
+
+describe('discardBatch', () => {
+  it('removes the batch and frees everyone in it', () => {
+    state.saveBatch(batch('Nov', ['1', '2'], ['3']), 'h');
+    state.saveBatch(batch('Dec', ['4']), 'h');
+
+    expect(state.discardBatch('Nov')).toBe(2);
+    expect(state.getBatch('Nov')).toBeUndefined();
+    expect(state.rejectionsOf('Nov')).toEqual([]);
+    expect(state.stagedIds()).toEqual(new Set(['4']));
+    expect(state.listBatches().map((b) => b.name)).toEqual(['Dec']);
+  });
+
+  it('refuses a batch the sdp has a disbursement for, and changes nothing', () => {
+    state.saveBatch(batch('Nov', ['1']), 'h');
+    state.markCreated('Nov', 'd-1');
+    expect(() => state.discardBatch('Nov')).toThrow(/cannot be discarded here/);
+    expect(state.stagedIds()).toEqual(new Set(['1']));
+  });
+
+  it('refuses a batch that does not exist', () => {
+    expect(() => state.discardBatch('Nope')).toThrow(/no batch named "Nope"/);
   });
 });
 
@@ -127,14 +167,15 @@ describe('persistence', () => {
 
     const first = State.open(path);
     first.saveBatch(batch('Nov', ['1', '2']), 'h');
-    first.markPushed('Nov', 'd-1');
+    first.markCreated('Nov', 'd-1');
+    first.markUploaded('Nov');
     first.recordPaymentStatus('1', 'SUCCESS');
     first.close();
 
     const second = State.open(path);
     expect(second.getBatch('Nov')?.disbursementId).toBe('d-1');
     expect(second.transfersOf('Nov').map((t) => t.paymentStatus)).toEqual(['SUCCESS', null]);
-    expect(() => second.markPushed('Nov', 'd-2')).toThrow(/already pushed/);
+    expect(() => second.markUploaded('Nov')).toThrow(/already pushed/);
     expect(() => second.saveBatch(batch('Dec', ['2']), 'h')).toThrow(StateError);
     second.close();
   });

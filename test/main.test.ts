@@ -51,6 +51,44 @@ out: ${JSON.stringify(join(dir, 'out'))}
 
 const cli = (...args: string[]) => run(['node', 'harambee', '--config', configPath, ...args], io, env);
 
+interface Request {
+  method: string;
+  path: string;
+  authorization: string | null;
+  body: unknown;
+}
+
+// a stand-in for the sdp that answers only what push needs
+function fakeSdp(opts: { uploadStatus?: number } = {}) {
+  const requests: Request[] = [];
+  const fetchImpl: typeof fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    const method = init.method ?? 'GET';
+    requests.push({
+      method,
+      path: url.pathname,
+      authorization: new Headers(init.headers).get('authorization'),
+      body: init.body,
+    });
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+    if (method === 'POST' && url.pathname === '/disbursements') {
+      return reply({ id: 'd-1', name: 'Nov', status: 'DRAFT' }, 201);
+    }
+    if (method === 'POST' && url.pathname === '/disbursements/d-1/instructions') {
+      return opts.uploadStatus === 400
+        ? reply({ error: 'could not process file', extras: { csv_errors: ['line 2: phone is empty'] } }, 400)
+        : reply({ message: 'File uploaded successfully' }, 201);
+    }
+    if (method === 'GET' && url.pathname === '/disbursements/d-1') {
+      return reply({ id: 'd-1', name: 'Nov', status: 'READY' });
+    }
+    return reply({ error: 'Not found' }, 404);
+  };
+  return { requests, fetchImpl };
+}
+
 describe('harambee prepare', () => {
   it('reads the registrations and reports what it staged', async () => {
     expect(await cli('prepare', '--name', 'Nov')).toBe(0);
@@ -60,6 +98,7 @@ describe('harambee prepare', () => {
       'Rejected 2: invalid_phone 1, duplicate 1.',
       `Instructions: ${join(dir, 'out', 'Nov.instructions.csv')}`,
       `Review: ${join(dir, 'out', 'Nov.review.csv')}`,
+      'Next: check the review file, then run: harambee push --name Nov',
     ]);
     expect(errLines).toEqual([]);
     expect(existsSync(join(dir, 'state.sqlite'))).toBe(true);
@@ -106,5 +145,105 @@ describe('errors and help', () => {
   it('prints help and exits cleanly', async () => {
     expect(await cli('--help')).toBe(0);
     expect(outLines.join('\n')).toMatch(/prepare/);
+  });
+});
+
+describe('harambee push', () => {
+  it('stages the prepared batch and says nothing was paid', async () => {
+    await cli('prepare', '--name', 'Nov');
+    outLines = [];
+    const sdp = fakeSdp();
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: sdp.fetchImpl,
+    });
+
+    expect(code).toBe(0);
+    expect(outLines).toEqual([
+      'Created disbursement "Nov" in the SDP (d-1).',
+      'Uploaded 2 payments totalling 55.00. Status: READY.',
+      'Nothing has been paid. Start the disbursement in the SDP when you are ready to pay.',
+    ]);
+    expect(sdp.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      'POST /disbursements',
+      'POST /disbursements/d-1/instructions',
+      'GET /disbursements/d-1',
+    ]);
+    expect(sdp.requests.every((r) => r.authorization === 'Bearer SDP_test')).toBe(true);
+    expect(sdp.requests.some((r) => /start/i.test(r.path))).toBe(false);
+  });
+
+  it('prints the platform line errors when it rejects the file', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    const sdp = fakeSdp({ uploadStatus: 400 });
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: sdp.fetchImpl,
+    });
+
+    expect(code).toBe(1);
+    expect(errLines).toEqual(['error: could not process file', '  line 2: phone is empty']);
+  });
+
+  it('resumes after a rejected upload without creating a second disbursement', async () => {
+    await cli('prepare', '--name', 'Nov');
+    await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp({ uploadStatus: 400 }).fetchImpl,
+    });
+    outLines = [];
+    const retry = fakeSdp();
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: retry.fetchImpl,
+    });
+
+    expect(code).toBe(0);
+    expect(outLines[0]).toBe('Resumed the earlier push of "Nov" (disbursement d-1).');
+    expect(retry.requests.some((r) => r.method === 'POST' && r.path === '/disbursements')).toBe(false);
+  });
+
+  it('says so when the api key is wrong, and lets the push be tried again', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    const rejecting: typeof fetch = async () => new Response('{}', { status: 401 });
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: rejecting,
+    });
+    expect(code).toBe(1);
+    expect(errLines).toEqual(['error: the SDP rejected the API key']);
+
+    outLines = [];
+    const retry = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    expect(retry).toBe(0);
+    expect(outLines[0]).toBe('Created disbursement "Nov" in the SDP (d-1).');
+  });
+
+  it('asks for a prepared batch', async () => {
+    expect(await cli('push', '--name', 'Nope')).toBe(1);
+    expect(errLines).toEqual(['error: no batch named "Nope". run prepare first']);
+  });
+});
+
+describe('harambee discard', () => {
+  it('frees a prepared batch so it can be prepared again', async () => {
+    await cli('prepare', '--name', 'Nov');
+    outLines = [];
+    expect(await cli('discard', '--name', 'Nov')).toBe(0);
+    expect(outLines).toEqual(['Discarded "Nov". 2 people can be prepared again.']);
+    expect(await cli('prepare', '--name', 'Nov')).toBe(0);
+  });
+
+  it('refuses a batch the sdp already has', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp().fetchImpl,
+    });
+    expect(await cli('discard', '--name', 'Nov')).toBe(1);
+    expect(errLines[0]).toMatch(/already has disbursement d-1/);
   });
 });

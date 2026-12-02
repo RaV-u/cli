@@ -1,30 +1,13 @@
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SubmissionSource } from '@harambee-aid/connectors';
 import type { Submission } from '@harambee-aid/core';
 import { parse } from 'csv-parse/sync';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prepare, PrepareError } from '../src/commands/prepare.js';
 import { parseConfig, type Config } from '../src/config.js';
 import { State } from '../src/state.js';
-
-const now = new Date('2026-12-01T10:00:00Z');
-
-function listSource(list: Submission[]): SubmissionSource {
-  return {
-    async *read() {
-      for (const s of list) yield s;
-    },
-  };
-}
-
-function sub(id: string, minute: number, fields: Record<string, unknown>): Submission {
-  return { id, submittedAt: new Date(Date.UTC(2026, 10, 2, 8, minute)), fields };
-}
-
-const person = (id: string, minute: number, phone: string, members: string, dob = '1990-04-12') =>
-  sub(id, minute, { name: `Person ${id}`, phone, dob, members });
+import { listSource, now, person, registrations, sub, testConfig } from './helpers.js';
 
 let out: string;
 let state: State;
@@ -33,33 +16,14 @@ let config: Config;
 beforeEach(() => {
   out = mkdtempSync(join(tmpdir(), 'harambee-prepare-'));
   state = State.open(':memory:');
-  config = parseConfig(
-    `
-source: { type: csv, path: ./unused.csv }
-sdp:
-  baseUrl: http://localhost:8000
-  assetId: a1
-  walletId: w1
-  verificationField: DATE_OF_BIRTH
-mapping: { name: name, phone: phone, verification: dob, householdSize: members }
-defaultCountry: KE
-amount: { rule: { type: per_household, base: "10", perMember: "5" } }
-out: ${JSON.stringify(out)}
-`,
-    { SDP_API_KEY: 'k' },
-  );
+  config = testConfig(out);
 });
 
 afterEach(() => {
   state.close();
 });
 
-const first = [
-  person('s1', 1, '0712 345 678', '4'),
-  person('s2', 2, '+254712345678', '4'),
-  person('s3', 3, 'call me', '2'),
-  person('s4', 4, '0712 345 679', '3', '1988-07-21'),
-];
+const first = registrations;
 
 const run = (list: Submission[], name: string) =>
   prepare({ config, source: listSource(list), state, now }, name);

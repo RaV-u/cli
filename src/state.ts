@@ -151,17 +151,59 @@ export class State {
     return rows.map(toBatch);
   }
 
-  // refuses a second push of the same batch
-  markPushed(name: string, disbursementId: string, at: Date = new Date()): void {
+  // a disbursement now exists in the sdp for this batch. recorded before the
+  // upload so a failed upload can be retried without creating a second one
+  markCreated(name: string, disbursementId: string): void {
     const result = this.db
-      .prepare(
-        'UPDATE batches SET disbursement_id = ?, pushed_at = ? WHERE name = ? AND disbursement_id IS NULL',
-      )
-      .run(disbursementId, at.toISOString(), name);
+      .prepare('UPDATE batches SET disbursement_id = ? WHERE name = ? AND disbursement_id IS NULL')
+      .run(disbursementId, name);
     if (Number(result.changes) === 0) {
       throw new StateError(
-        this.getBatch(name) ? `batch "${name}" was already pushed` : `no batch named "${name}"`,
+        this.getBatch(name) ? `batch "${name}" already has a disbursement` : `no batch named "${name}"`,
       );
+    }
+  }
+
+  // the instruction file reached the sdp. a batch is only pushed once
+  markUploaded(name: string, at: Date = new Date()): void {
+    const result = this.db
+      .prepare(
+        'UPDATE batches SET pushed_at = ? WHERE name = ? AND disbursement_id IS NOT NULL AND pushed_at IS NULL',
+      )
+      .run(at.toISOString(), name);
+    if (Number(result.changes) === 0) {
+      const batch = this.getBatch(name);
+      throw new StateError(
+        !batch
+          ? `no batch named "${name}"`
+          : batch.pushedAt
+            ? `batch "${name}" was already pushed`
+            : `batch "${name}" has no disbursement yet`,
+      );
+    }
+  }
+
+  // drops a batch that never reached the sdp and frees its people to be staged
+  // again. returns how many people were freed
+  discardBatch(name: string): number {
+    const batch = this.getBatch(name);
+    if (!batch) throw new StateError(`no batch named "${name}"`);
+    if (batch.disbursementId) {
+      throw new StateError(
+        `batch "${name}" already has disbursement ${batch.disbursementId} in the SDP, so it cannot be discarded here`,
+      );
+    }
+
+    this.db.exec('BEGIN');
+    try {
+      const freed = this.db.prepare('DELETE FROM transfers WHERE batch_id = ?').run(batch.id);
+      this.db.prepare('DELETE FROM rejections WHERE batch_id = ?').run(batch.id);
+      this.db.prepare('DELETE FROM batches WHERE id = ?').run(batch.id);
+      this.db.exec('COMMIT');
+      return Number(freed.changes);
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
     }
   }
 
