@@ -26,11 +26,13 @@ export interface PrepareDeps {
   source: SubmissionSource;
   state: State;
   now?: Date;
+  since?: Date;
 }
 
 export interface PrepareResult {
   name: string;
   read: number;
+  beforeSince: number;
   alreadyStaged: number;
   staged: number;
   total: string;
@@ -54,8 +56,12 @@ export async function prepare(deps: PrepareDeps, name: string): Promise<PrepareR
   const submissions: Submission[] = [];
   for await (const s of deps.source.read()) submissions.push(s);
 
+  const eligible = deps.since
+    ? submissions.filter((submission) => submission.submittedAt >= deps.since!)
+    : submissions;
+
   const staged = state.stagedIds();
-  const fresh = submissions.filter((s) => !staged.has(s.id));
+  const fresh = eligible.filter((s) => !staged.has(s.id));
 
   // someone who registered again under a new submission must not be paid twice
   const known = state.stagedKeys();
@@ -140,7 +146,8 @@ export async function prepare(deps: PrepareDeps, name: string): Promise<PrepareR
   return {
     name,
     read: submissions.length,
-    alreadyStaged: submissions.length - fresh.length,
+    beforeSince: submissions.length - eligible.length,
+    alreadyStaged: eligible.length - fresh.length,
     staged: batch.transfers.length,
     total: sumAmounts(
       batch.transfers.map((t) => t.amount),
