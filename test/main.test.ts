@@ -164,6 +164,11 @@ describe('errors and help', () => {
     expect(errLines.join('\n')).toMatch(/unknown command 'zip'/);
   });
 
+  it('prints its version', async () => {
+    expect(await cli('--version')).toBe(0);
+    expect(outLines).toEqual([expect.stringMatching(/^\d+\.\d+\.\d+/)]);
+  });
+
   it('prints help and exits cleanly', async () => {
     expect(await cli('--help')).toBe(0);
     expect(outLines.join('\n')).toMatch(/prepare/);

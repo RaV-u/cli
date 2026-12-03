@@ -6,7 +6,7 @@ import {
   SdpError,
   SourceError,
 } from '@harambee-aid/connectors';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { discard } from './commands/discard.js';
 import { prepare, PrepareError } from './commands/prepare.js';
@@ -67,6 +67,11 @@ function koboWriteback(config: Config, deps: Deps): KoboWriteback | undefined {
   });
 }
 
+// the package.json sits one folder above both src and dist
+const { version } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
 // the platform explains a rejected file in extras, one message for each
 // problem, keyed like "line 3 - phone". show the first few of them
 const MAX_DETAILS = 20;
@@ -89,6 +94,7 @@ export async function run(
 ): Promise<number> {
   const program = new Command()
     .name('harambee')
+    .version(version, '-v, --version', 'print the version')
     .description('Stage beneficiary registrations as a disbursement in the Stellar Disbursement Platform')
     .option('-c, --config <path>', 'config file', 'harambee.yml')
     .exitOverride()
