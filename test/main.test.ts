@@ -133,6 +133,16 @@ describe('harambee prepare', () => {
     expect(await cli('prepare', '--name', 'Nov')).toBe(1);
     expect(errLines).toEqual(['error: a batch named "Nov" already exists']);
   });
+
+  it('filters submissions from the start of --since in UTC and reports the skipped count', async () => {
+    expect(await cli('prepare', '--name', 'Nov', '--since', '2026-11-02')).toBe(0);
+    expect(outLines[0]).toBe('Read 4 submissions, 0 before --since, 0 already staged in earlier batches.');
+  });
+
+  it('rejects an invalid --since date', async () => {
+    expect(await cli('prepare', '--name', 'Nov', '--since', '2026-02-30')).toBe(1);
+    expect(errLines).toEqual(['error: --since must be a real date in YYYY-MM-DD format']);
+  });
 });
 
 describe('errors and help', () => {
