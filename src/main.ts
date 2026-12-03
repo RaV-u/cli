@@ -48,6 +48,17 @@ const KNOWN_ERRORS = [
 
 type Env = Record<string, string | undefined>;
 
+function parseSince(value: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new PrepareError('--since must be a date in YYYY-MM-DD format');
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new PrepareError('--since must be a real date in YYYY-MM-DD format');
+  }
+  return date;
+}
+
 function sdpClient(config: Config, deps: Deps): SdpClient {
   return new SdpClient({
     baseUrl: config.sdp.baseUrl,
@@ -104,10 +115,18 @@ export async function run(
     .command('prepare')
     .description('read the registrations, check them and write the files to review')
     .requiredOption('-n, --name <name>', 'name for this batch, also used as the disbursement name')
-    .action((opts: { name: string }) =>
+    .option('--since <date>', 'consider submissions on or after YYYY-MM-DD (UTC)')
+    .action((opts: { name: string; since?: string }) =>
       withState(async (config, state) => {
-        const r = await prepare({ config, source: createSource(config), state }, opts.name);
-        io.out(`Read ${r.read} submissions, ${r.alreadyStaged} already staged in earlier batches.`);
+        const since = opts.since === undefined ? undefined : parseSince(opts.since);
+        const r = await prepare(
+          { config, source: createSource(config), state, ...(since ? { since } : {}) },
+          opts.name,
+        );
+        const sinceSummary = opts.since === undefined ? '' : `, ${r.beforeSince} before --since`;
+        io.out(
+          `Read ${r.read} submissions${sinceSummary}, ${r.alreadyStaged} already staged in earlier batches.`,
+        );
         io.out(`Staged ${r.staged} transfers totalling ${r.total}.`);
         const rejected = Object.entries(r.rejected);
         const total = rejected.reduce((sum, [, n]) => sum + n, 0);
