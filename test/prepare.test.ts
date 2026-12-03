@@ -31,8 +31,20 @@ const run = (list: Submission[], name: string) =>
 describe('prepare', () => {
   it('stages the valid people and says why it left the others out', async () => {
     const r = await run(first, 'Nov');
-    expect(r).toMatchObject({ read: 4, alreadyStaged: 0, staged: 2, total: '55.00' });
+    expect(r).toMatchObject({ read: 4, beforeSince: 0, alreadyStaged: 0, staged: 2, total: '55.00' });
     expect(r.rejected).toEqual({ invalid_phone: 1, duplicate: 1 });
+  });
+
+  it('keeps submissions at the UTC boundary and skips older ones', async () => {
+    const before = { ...person('old', 1, '0712 345 680', '1'), submittedAt: new Date('2026-11-01T23:59:59.999Z') };
+    const boundary = { ...person('boundary', 2, '0712 345 681', '1'), submittedAt: new Date('2026-11-02T00:00:00.000Z') };
+    const r = await prepare(
+      { config, source: listSource([before, boundary]), state, now, since: new Date('2026-11-02T00:00:00.000Z') },
+      'Nov',
+    );
+
+    expect(r).toMatchObject({ read: 2, beforeSince: 1, alreadyStaged: 0, staged: 1 });
+    expect(state.transfersOf('Nov').map((transfer) => transfer.submissionId)).toEqual(['boundary']);
   });
 
   it('writes the instruction file for the SDP with owner-only access', async () => {
