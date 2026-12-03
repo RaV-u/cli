@@ -141,6 +141,9 @@ in.
 
 ## Known limits
 
+The pipeline has been run end to end against a real SDP 7.1.0 on testnet. What was and was
+not checked is in [docs/real-sdp.md](docs/real-sdp.md).
+
 - **One payment per registration.** A person staged in one batch is not staged again, so
   recurring rounds to the same people are not supported yet.
 - **Repeats are matched exactly.** Same contact or same national id. A person who
