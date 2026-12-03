@@ -30,7 +30,7 @@ report ◀──sync── payment results ◀───────────�
 
 | Command | What it does |
 |---|---|
-| `harambee prepare --name <batch>` | Reads the registrations, checks them, prices them, and writes two files for you to review |
+| `harambee prepare --name <batch>` | Reads the registrations, checks them, prices them, and writes two files for you to review. Add `--since YYYY-MM-DD` to include only submissions from that UTC date onward |
 | `harambee push --name <batch>` | Stages the prepared batch in the SDP. Pays nothing |
 | `harambee sync --name <batch>` | Pulls payment results from the SDP. `--write-back` also marks the submissions in Kobo |
 | `harambee report --name <batch>` | Prints a reconciliation report. `--format csv` and `--output <file>` are available |
