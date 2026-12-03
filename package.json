@@ -48,7 +48,7 @@
     "test:e2e": "MOCK_SDP_DIR=${MOCK_SDP_DIR:-../mock-sdp} vitest run test/e2e"
   },
   "dependencies": {
-    "@harambee-aid/connectors": "^0.1.1",
+    "@harambee-aid/connectors": "^0.1.2",
     "@harambee-aid/core": "^0.1.1",
     "commander": "^15.1.0",
     "libphonenumber-js": "^1.13.17",
