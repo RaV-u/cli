@@ -59,7 +59,7 @@ interface Request {
 }
 
 // a stand-in for the sdp that answers only what push needs
-function fakeSdp(opts: { uploadStatus?: number } = {}) {
+function fakeSdp(opts: { uploadStatus?: number; uploadErrors?: Record<string, string> } = {}) {
   const requests: Request[] = [];
   const fetchImpl: typeof fetch = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -78,7 +78,13 @@ function fakeSdp(opts: { uploadStatus?: number } = {}) {
     }
     if (method === 'POST' && url.pathname === '/disbursements/d-1/instructions') {
       return opts.uploadStatus === 400
-        ? reply({ error: 'could not process file', extras: { csv_errors: ['line 2: phone is empty'] } }, 400)
+        ? reply(
+            {
+              error: 'could not parse csv file',
+              extras: opts.uploadErrors ?? { 'line 2 - phone': 'invalid phone format. Correct format: +380445555555' },
+            },
+            400,
+          )
         : reply({ message: 'File uploaded successfully' }, 201);
     }
     if (method === 'GET' && url.pathname === '/disbursements/d-1') {
@@ -199,7 +205,27 @@ describe('harambee push', () => {
     });
 
     expect(code).toBe(1);
-    expect(errLines).toEqual(['error: could not process file', '  line 2: phone is empty']);
+    expect(errLines).toEqual([
+      'error: could not parse csv file',
+      '  line 2 - phone: invalid phone format. Correct format: +380445555555',
+    ]);
+  });
+
+  it('shows only the first 20 platform errors and says how many more there are', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    const uploadErrors = Object.fromEntries(
+      Array.from({ length: 23 }, (_, i) => [`line ${i + 2} - phone`, 'invalid phone format']),
+    );
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp({ uploadStatus: 400, uploadErrors }).fetchImpl,
+    });
+
+    expect(code).toBe(1);
+    expect(errLines).toHaveLength(22);
+    expect(errLines[1]).toBe('  line 2 - phone: invalid phone format');
+    expect(errLines[21]).toBe('  and 3 more');
   });
 
   it('resumes after a rejected upload without creating a second disbursement', async () => {

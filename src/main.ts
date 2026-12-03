@@ -67,11 +67,18 @@ function koboWriteback(config: Config, deps: Deps): KoboWriteback | undefined {
   });
 }
 
-// the platform explains a rejected file line by line
+// the platform explains a rejected file in extras, one message for each
+// problem, keyed like "line 3 - phone". show the first few of them
+const MAX_DETAILS = 20;
+
 function sdpDetails(err: unknown): string[] {
-  if (!(err instanceof SdpError)) return [];
-  const lines = err.extras?.['csv_errors'];
-  return Array.isArray(lines) ? lines.map((l) => `  ${String(l)}`) : [];
+  if (!(err instanceof SdpError) || !err.extras) return [];
+  const all = Object.entries(err.extras).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  );
+  const lines = all.slice(0, MAX_DETAILS).map(([key, message]) => `  ${key}: ${message}`);
+  if (all.length > MAX_DETAILS) lines.push(`  and ${all.length - MAX_DETAILS} more`);
+  return lines;
 }
 
 export async function run(
