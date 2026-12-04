@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import {
   REJECTION_CODES,
   buildReport,
@@ -54,4 +56,19 @@ export function report(
 
   const built = buildReport(batch, outcomes, config.amount.precision ?? 2);
   return format === 'csv' ? renderReportCsv(built) : renderReportMarkdown(built);
+}
+
+export function reportChecksum(content: string | Uint8Array): string {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+export function verifyReport(filePath: string, expectedChecksum: string): boolean {
+  let content: Buffer;
+  try {
+    content = readFileSync(filePath);
+  } catch {
+    throw new ReportError(`cannot read ${filePath}`);
+  }
+  const normalized = expectedChecksum.trim().replace(/^sha256:/i, '').toLowerCase();
+  return reportChecksum(content) === normalized;
 }

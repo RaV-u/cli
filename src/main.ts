@@ -11,7 +11,7 @@ import { Command, CommanderError } from 'commander';
 import { discard } from './commands/discard.js';
 import { prepare, PrepareError } from './commands/prepare.js';
 import { push, PushError } from './commands/push.js';
-import { report, ReportError, type ReportFormat } from './commands/report.js';
+import { report, reportChecksum, ReportError, verifyReport, type ReportFormat } from './commands/report.js';
 import { sample, SampleError } from './commands/sample.js';
 import { sync, SyncError } from './commands/sync.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
@@ -179,23 +179,37 @@ export async function run(
   program
     .command('report')
     .description('print a reconciliation report for donors. it holds no names or contacts')
-    .requiredOption('-n, --name <name>', 'the batch to report on')
+    .option('-n, --name <name>', 'the batch to report on')
     .option('-f, --format <format>', 'markdown or csv', 'markdown')
     .option('-o, --output <file>', 'write the report to a file instead of printing it')
-    .action((opts: { name: string; format: string; output?: string }) =>
-      withState((config, state) => {
+    .option('--verify <file>', 'check a report file against a SHA-256 checksum')
+    .option('--checksum <hash>', 'the expected SHA-256 checksum for --verify')
+    .action((opts: { name?: string; format: string; output?: string; verify?: string; checksum?: string }) => {
+      if (opts.verify !== undefined || opts.checksum !== undefined) {
+        if (!opts.verify || !opts.checksum) {
+          throw new ReportError('give both --verify <file> and --checksum <hash>');
+        }
+        io.out(verifyReport(opts.verify, opts.checksum) ? 'yes' : 'no');
+        return;
+      }
+      if (!opts.name) {
+        throw new ReportError('give a batch --name, or --verify <file> --checksum <hash>');
+      }
+      const batchName = opts.name;
+      return withState((config, state) => {
         if (opts.format !== 'markdown' && opts.format !== 'csv') {
           throw new ReportError('the format must be markdown or csv');
         }
-        const text = report({ config, state }, opts.name, opts.format as ReportFormat);
+        const text = report({ config, state }, batchName, opts.format as ReportFormat);
         if (opts.output) {
           writeFileSync(opts.output, text);
           io.out(`Wrote ${opts.output}`);
+          io.out(`SHA-256: ${reportChecksum(text)}`);
         } else {
           io.out(text.trimEnd());
         }
-      }),
-    );
+      });
+    });
 
   program
     .command('sample')

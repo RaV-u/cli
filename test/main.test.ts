@@ -394,8 +394,28 @@ describe('harambee report and sample', () => {
     outLines = [];
     const file = join(dir, 'nov-report.md');
     expect(await cli('report', '--name', 'Nov', '--output', file)).toBe(0);
-    expect(outLines).toEqual([`Wrote ${file}`]);
+    expect(outLines).toEqual([`Wrote ${file}`, expect.stringMatching(/^SHA-256: [0-9a-f]{64}$/)]);
     expect(readFileSync(file, 'utf8')).toContain('# Reconciliation: Nov');
+
+    const hash = outLines[1]!.replace('SHA-256: ', '');
+    outLines = [];
+    expect(await run(['node', 'harambee', 'report', '--verify', file, '--checksum', hash], io, {})).toBe(0);
+    expect(outLines).toEqual(['yes']);
+
+    writeFileSync(file, readFileSync(file, 'utf8').replace('30.00', '35.00'));
+    outLines = [];
+    expect(await run(['node', 'harambee', 'report', '--verify', file, '--checksum', hash], io, {})).toBe(0);
+    expect(outLines).toEqual(['no']);
+  });
+
+  it('refuses incomplete verify flags or a missing file', async () => {
+    const file = join(dir, 'nov-report.md');
+    expect(await cli('report', '--verify', file)).toBe(1);
+    expect(errLines).toEqual(['error: give both --verify <file> and --checksum <hash>']);
+
+    errLines = [];
+    expect(await cli('report', '--verify', file, '--checksum', 'a'.repeat(64))).toBe(1);
+    expect(errLines).toEqual([`error: cannot read ${file}`]);
   });
 
   it('refuses an unknown format or batch', async () => {
