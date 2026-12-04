@@ -1,10 +1,10 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'csv-parse/sync';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { prepare } from '../src/commands/prepare.js';
-import { report, ReportError } from '../src/commands/report.js';
+import { report, reportChecksum, ReportError, verifyReport } from '../src/commands/report.js';
 import type { Config } from '../src/config.js';
 import { State } from '../src/state.js';
 import { listSource, now, registrations, testConfig } from './helpers.js';
@@ -80,5 +80,30 @@ describe('report', () => {
       'h',
     );
     expect(() => report(deps(), 'Odd')).toThrow(ReportError);
+  });
+});
+
+describe('report checksum and verification', () => {
+  it('computes a SHA-256 hex digest and verifies an unchanged file', () => {
+    const md = report(deps(), 'Nov');
+    const hash = reportChecksum(md);
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+
+    const file = join(config.out, 'Nov.md');
+    writeFileSync(file, md);
+    expect(verifyReport(file, hash)).toBe(true);
+    expect(verifyReport(file, hash.toUpperCase())).toBe(true);
+  });
+
+  it('detects when a report file has been modified', () => {
+    const csv = report(deps(), 'Nov', 'csv');
+    const hash = reportChecksum(csv);
+    const file = join(config.out, 'Nov.csv');
+    writeFileSync(file, csv.replace('30.00', '99.00'));
+    expect(verifyReport(file, hash)).toBe(false);
+  });
+
+  it('refuses a report file that cannot be read', () => {
+    expect(() => verifyReport(join(config.out, 'missing.md'), 'a'.repeat(64))).toThrow(ReportError);
   });
 });

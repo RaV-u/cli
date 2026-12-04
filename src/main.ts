@@ -6,12 +6,12 @@ import {
   SdpError,
   SourceError,
 } from '@harambee-aid/connectors';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { Command, CommanderError } from 'commander';
 import { discard } from './commands/discard.js';
 import { prepare, PrepareError } from './commands/prepare.js';
 import { push, PushError } from './commands/push.js';
-import { report, ReportError, type ReportFormat } from './commands/report.js';
+import { report, reportChecksum, ReportError, verifyReport, type ReportFormat } from './commands/report.js';
 import { sample, SampleError } from './commands/sample.js';
 import { sync, SyncError } from './commands/sync.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
@@ -78,11 +78,23 @@ function koboWriteback(config: Config, deps: Deps): KoboWriteback | undefined {
   });
 }
 
-// the platform explains a rejected file line by line
+// the package.json sits one folder above both src and dist
+const { version } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
+// the platform explains a rejected file in extras, one message for each
+// problem, keyed like "line 3 - phone". show the first few of them
+const MAX_DETAILS = 20;
+
 function sdpDetails(err: unknown): string[] {
-  if (!(err instanceof SdpError)) return [];
-  const lines = err.extras?.['csv_errors'];
-  return Array.isArray(lines) ? lines.map((l) => `  ${String(l)}`) : [];
+  if (!(err instanceof SdpError) || !err.extras) return [];
+  const all = Object.entries(err.extras).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string',
+  );
+  const lines = all.slice(0, MAX_DETAILS).map(([key, message]) => `  ${key}: ${message}`);
+  if (all.length > MAX_DETAILS) lines.push(`  and ${all.length - MAX_DETAILS} more`);
+  return lines;
 }
 
 export async function run(
@@ -93,6 +105,7 @@ export async function run(
 ): Promise<number> {
   const program = new Command()
     .name('harambee')
+    .version(version, '-v, --version', 'print the version')
     .description('Stage beneficiary registrations as a disbursement in the Stellar Disbursement Platform')
     .option('-c, --config <path>', 'config file', 'harambee.yml')
     .exitOverride()
@@ -185,23 +198,37 @@ export async function run(
   program
     .command('report')
     .description('print a reconciliation report for donors. it holds no names or contacts')
-    .requiredOption('-n, --name <name>', 'the batch to report on')
+    .option('-n, --name <name>', 'the batch to report on')
     .option('-f, --format <format>', 'markdown or csv', 'markdown')
     .option('-o, --output <file>', 'write the report to a file instead of printing it')
-    .action((opts: { name: string; format: string; output?: string }) =>
-      withState((config, state) => {
+    .option('--verify <file>', 'check a report file against a SHA-256 checksum')
+    .option('--checksum <hash>', 'the expected SHA-256 checksum for --verify')
+    .action((opts: { name?: string; format: string; output?: string; verify?: string; checksum?: string }) => {
+      if (opts.verify !== undefined || opts.checksum !== undefined) {
+        if (!opts.verify || !opts.checksum) {
+          throw new ReportError('give both --verify <file> and --checksum <hash>');
+        }
+        io.out(verifyReport(opts.verify, opts.checksum) ? 'yes' : 'no');
+        return;
+      }
+      if (!opts.name) {
+        throw new ReportError('give a batch --name, or --verify <file> --checksum <hash>');
+      }
+      const batchName = opts.name;
+      return withState((config, state) => {
         if (opts.format !== 'markdown' && opts.format !== 'csv') {
           throw new ReportError('the format must be markdown or csv');
         }
-        const text = report({ config, state }, opts.name, opts.format as ReportFormat);
+        const text = report({ config, state }, batchName, opts.format as ReportFormat);
         if (opts.output) {
           writeFileSync(opts.output, text);
           io.out(`Wrote ${opts.output}`);
+          io.out(`SHA-256: ${reportChecksum(text)}`);
         } else {
           io.out(text.trimEnd());
         }
-      }),
-    );
+      });
+    });
 
   program
     .command('sample')

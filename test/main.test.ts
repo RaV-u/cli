@@ -59,7 +59,7 @@ interface Request {
 }
 
 // a stand-in for the sdp that answers only what push needs
-function fakeSdp(opts: { uploadStatus?: number } = {}) {
+function fakeSdp(opts: { uploadStatus?: number; uploadErrors?: Record<string, string> } = {}) {
   const requests: Request[] = [];
   const fetchImpl: typeof fetch = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -78,7 +78,13 @@ function fakeSdp(opts: { uploadStatus?: number } = {}) {
     }
     if (method === 'POST' && url.pathname === '/disbursements/d-1/instructions') {
       return opts.uploadStatus === 400
-        ? reply({ error: 'could not process file', extras: { csv_errors: ['line 2: phone is empty'] } }, 400)
+        ? reply(
+            {
+              error: 'could not parse csv file',
+              extras: opts.uploadErrors ?? { 'line 2 - phone': 'invalid phone format. Correct format: +380445555555' },
+            },
+            400,
+          )
         : reply({ message: 'File uploaded successfully' }, 201);
     }
     if (method === 'GET' && url.pathname === '/disbursements/d-1') {
@@ -168,6 +174,11 @@ describe('errors and help', () => {
     expect(errLines.join('\n')).toMatch(/unknown command 'zip'/);
   });
 
+  it('prints its version', async () => {
+    expect(await cli('--version')).toBe(0);
+    expect(outLines).toEqual([expect.stringMatching(/^\d+\.\d+\.\d+/)]);
+  });
+
   it('prints help and exits cleanly', async () => {
     expect(await cli('--help')).toBe(0);
     expect(outLines.join('\n')).toMatch(/prepare/);
@@ -209,7 +220,27 @@ describe('harambee push', () => {
     });
 
     expect(code).toBe(1);
-    expect(errLines).toEqual(['error: could not process file', '  line 2: phone is empty']);
+    expect(errLines).toEqual([
+      'error: could not parse csv file',
+      '  line 2 - phone: invalid phone format. Correct format: +380445555555',
+    ]);
+  });
+
+  it('shows only the first 20 platform errors and says how many more there are', async () => {
+    await cli('prepare', '--name', 'Nov');
+    errLines = [];
+    const uploadErrors = Object.fromEntries(
+      Array.from({ length: 23 }, (_, i) => [`line ${i + 2} - phone`, 'invalid phone format']),
+    );
+
+    const code = await run(['node', 'harambee', '--config', configPath, 'push', '--name', 'Nov'], io, env, {
+      fetchImpl: fakeSdp({ uploadStatus: 400, uploadErrors }).fetchImpl,
+    });
+
+    expect(code).toBe(1);
+    expect(errLines).toHaveLength(22);
+    expect(errLines[1]).toBe('  line 2 - phone: invalid phone format');
+    expect(errLines[21]).toBe('  and 3 more');
   });
 
   it('resumes after a rejected upload without creating a second disbursement', async () => {
@@ -373,8 +404,28 @@ describe('harambee report and sample', () => {
     outLines = [];
     const file = join(dir, 'nov-report.md');
     expect(await cli('report', '--name', 'Nov', '--output', file)).toBe(0);
-    expect(outLines).toEqual([`Wrote ${file}`]);
+    expect(outLines).toEqual([`Wrote ${file}`, expect.stringMatching(/^SHA-256: [0-9a-f]{64}$/)]);
     expect(readFileSync(file, 'utf8')).toContain('# Reconciliation: Nov');
+
+    const hash = outLines[1]!.replace('SHA-256: ', '');
+    outLines = [];
+    expect(await run(['node', 'harambee', 'report', '--verify', file, '--checksum', hash], io, {})).toBe(0);
+    expect(outLines).toEqual(['yes']);
+
+    writeFileSync(file, readFileSync(file, 'utf8').replace('30.00', '35.00'));
+    outLines = [];
+    expect(await run(['node', 'harambee', 'report', '--verify', file, '--checksum', hash], io, {})).toBe(0);
+    expect(outLines).toEqual(['no']);
+  });
+
+  it('refuses incomplete verify flags or a missing file', async () => {
+    const file = join(dir, 'nov-report.md');
+    expect(await cli('report', '--verify', file)).toBe(1);
+    expect(errLines).toEqual(['error: give both --verify <file> and --checksum <hash>']);
+
+    errLines = [];
+    expect(await cli('report', '--verify', file, '--checksum', 'a'.repeat(64))).toBe(1);
+    expect(errLines).toEqual([`error: cannot read ${file}`]);
   });
 
   it('refuses an unknown format or batch', async () => {
